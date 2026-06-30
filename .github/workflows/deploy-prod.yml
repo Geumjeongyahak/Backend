@@ -1,4 +1,4 @@
-name: Deploy to Prod (SSH)
+name: Deploy to Prod (IAP)
 
 on:
   push:
@@ -16,10 +16,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
+
+    env:
+      GCP_PROJECT_ID: project-4d44e135-cd9f-4802-8be
+      GCP_ZONE: asia-northeast1-a
+      GCE_INSTANCE: gjlearn-prod-app
+      GCE_USER: min
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER_PROD }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_PROD }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -31,20 +47,9 @@ jobs:
       - name: Test and build Spring Boot jar
         run: ./gradlew test bootJar
 
-      - name: Deploy jar over SSH
-        env:
-          SSH_HOST: ${{ secrets.PROD_GCE_HOST }}
-          SSH_USER: ${{ secrets.PROD_GCE_USER }}
-          SSH_KEY: ${{ secrets.PROD_GCE_SSH_KEY }}
+      - name: Deploy jar over IAP
         run: |
           set -euo pipefail
-          test -n "${SSH_HOST}"
-          test -n "${SSH_USER}"
-          test -n "${SSH_KEY}"
-
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "${SSH_KEY}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
 
           APP_JAR="$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' | sort | tail -n 1)"
           if [[ -z "${APP_JAR}" ]]; then
@@ -52,26 +57,25 @@ jobs:
             exit 1
           fi
 
-          ssh-keyscan -H "${SSH_HOST}" >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" "mkdir -p ~/app-dev/releases"
+          G=(--project "${GCP_PROJECT_ID}" --zone "${GCP_ZONE}" --tunnel-through-iap)
+          TARGET="${GCE_USER}@${GCE_INSTANCE}"
+
+          gcloud compute ssh "${TARGET}" "${G[@]}" --command "mkdir -p ~/app-dev/releases"
           # 커밋마다 jar 를 남긴다 (releases/<sha>.jar). 되돌리기는 rollback.yml 에 옛 SHA 를 넣는다
-          scp -i ~/.ssh/deploy_key "${APP_JAR}" "${SSH_USER}@${SSH_HOST}:~/app-dev/releases/${GITHUB_SHA}.jar"
-          scp -i ~/.ssh/deploy_key scripts/gcp/05_app/01_install-app-service.sh scripts/gcp/05_app/02_switch-release.sh \
-            "${SSH_USER}@${SSH_HOST}:~/app-dev/"
-          scp -r -i ~/.ssh/deploy_key scripts/gcp/05_app/grafana \
-            "${SSH_USER}@${SSH_HOST}:~/app-dev/"
+          gcloud compute scp "${APP_JAR}" "${TARGET}:~/app-dev/releases/${GITHUB_SHA}.jar" "${G[@]}"
+          gcloud compute scp scripts/gcp/05_app/01_install-app-service.sh scripts/gcp/05_app/02_switch-release.sh \
+            "${TARGET}:~/app-dev/" "${G[@]}"
+          gcloud compute scp --recurse scripts/gcp/05_app/grafana "${TARGET}:~/app-dev/" "${G[@]}"
           # 전환 뒤 헬스 체크가 실패하면 스크립트가 이전 릴리스로 되돌리고 이 단계를 실패시킨다
-          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
+          gcloud compute ssh "${TARGET}" "${G[@]}" --command \
             "cd ~/app-dev && test -f .env && chmod +x 01_install-app-service.sh 02_switch-release.sh && ./02_switch-release.sh ${GITHUB_SHA}"
 
       - name: Verify prod health
-        env:
-          SSH_HOST: ${{ secrets.PROD_GCE_HOST }}
-          SSH_USER: ${{ secrets.PROD_GCE_USER }}
-          SSH_KEY: ${{ secrets.PROD_GCE_SSH_KEY }}
         run: |
           set -euo pipefail
-          printf '%s\n' "${SSH_KEY}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" \
-            "curl -fsS http://127.0.0.1:9090/actuator/health >/dev/null && sudo systemctl is-active --quiet gjlearn-app"
+          gcloud compute ssh "${GCE_USER}@${GCE_INSTANCE}" \
+            --project "${GCP_PROJECT_ID}" \
+            --zone "${GCP_ZONE}" \
+            --tunnel-through-iap \
+            --command \
+            "cd ~/app-dev && set -a && . ./.env && set +a && for i in \$(seq 1 60); do curl -fsS http://127.0.0.1:\${MANAGEMENT_PORT:-9090}/actuator/health >/dev/null && sudo systemctl is-active --quiet gjlearn-app && exit 0; sleep 5; done; sudo journalctl -u gjlearn-app -n 120 --no-pager; exit 1"
