@@ -1,6 +1,6 @@
 # gcloud 기반 GCP 인프라 구성
 
-Terraform 없이 `scripts/gcp/`의 idempotent shell script로 dev/prod App·DB GCE와 관측성을 구성한다. 전체 배포 순서는 루트 `DEPLOY.md`를 따른다.
+Terraform 없이 `scripts/gcp/`의 idempotent shell script로 dev/prod App·DB GCE와 관측성을 구성한다. 전체 배포 순서와 릴리스 흐름은 [deploy runbook](./deploy.md)을 기준으로 한다.
 
 ## 구조
 
@@ -24,7 +24,7 @@ Cloud Logging
 - 30-day _Default bucket retention
 ```
 
-홈서버 Prometheus scrape와 OpenTelemetry 전송은 사용하지 않는다. Tailscale은 운영자 접근에만 사용한다.
+홈서버 Prometheus scrape와 OpenTelemetry 전송은 사용하지 않는다. Tailscale은 운영자 접근에만 사용하며 App VM만 tailnet에 붙인다. DB VM은 App VM이 advertise한 GCP subnet route 뒤의 private VM으로 둔다.
 
 ## 준비
 
