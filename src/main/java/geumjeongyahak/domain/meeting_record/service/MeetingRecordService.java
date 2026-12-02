@@ -10,11 +10,13 @@ import geumjeongyahak.domain.file.repository.FileRepository;
 import geumjeongyahak.domain.file.service.AttachmentUploadService;
 import geumjeongyahak.domain.file.v1.dto.response.FileUploadResponse;
 import geumjeongyahak.domain.meeting_record.entity.MeetingAbsenceReport;
+import geumjeongyahak.domain.meeting_record.entity.MeetingAttendance;
 import geumjeongyahak.domain.meeting_record.entity.MeetingRecord;
 import geumjeongyahak.domain.meeting_record.entity.MeetingRecordAttachment;
 import geumjeongyahak.domain.meeting_record.enums.MeetingRecordStatus;
 import geumjeongyahak.domain.meeting_record.exception.MeetingRecordErrorCode;
 import geumjeongyahak.domain.meeting_record.repository.MeetingAbsenceReportRepository;
+import geumjeongyahak.domain.meeting_record.repository.MeetingAttendanceRepository;
 import geumjeongyahak.domain.meeting_record.repository.MeetingRecordAttachmentRepository;
 import geumjeongyahak.domain.meeting_record.repository.MeetingRecordRepository;
 import geumjeongyahak.domain.meeting_record.repository.specification.MeetingRecordSpecs;
@@ -24,17 +26,23 @@ import geumjeongyahak.domain.meeting_record.v1.dto.request.MeetingRecordSearchRe
 import geumjeongyahak.domain.meeting_record.v1.dto.request.UpdateAbsenceReportRequest;
 import geumjeongyahak.domain.meeting_record.v1.dto.request.UpdateMeetingRecordRequest;
 import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingAbsenceReportResponse;
+import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingAttendanceResponse;
 import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingRecordDetailResponse;
 import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingRecordSummaryResponse;
 import geumjeongyahak.domain.users.entity.User;
 import geumjeongyahak.domain.users.service.UserProxyService;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -42,6 +50,7 @@ public class MeetingRecordService {
 
     private final MeetingRecordRepository meetingRecordRepository;
     private final MeetingAbsenceReportRepository absenceReportRepository;
+    private final MeetingAttendanceRepository attendanceRepository;
     private final MeetingRecordAttachmentRepository attachmentRepository;
     private final FileRepository fileRepository;
     private final AttachmentUploadService attachmentUploadService;
@@ -217,6 +226,37 @@ public class MeetingRecordService {
         MeetingAbsenceReport report = getActiveReport(recordId, reportId);
         assertReportOwner(report, requesterId);
         report.delete();
+    }
+
+    @Transactional
+    public MeetingAttendanceResponse registerAttendance(Long requesterId, Long recordId) {
+        User volunteer = getStaffUser(requesterId);
+        MeetingRecord record = meetingRecordRepository.findOneByIdAndIsDeletedFalse(recordId)
+            .orElseThrow(() -> new BusinessException(MeetingRecordErrorCode.NOT_FOUND));
+
+        attendanceRepository.save(new MeetingAttendance(record, volunteer));
+        log.debug("교학회의 출석 등록 완료 (recordId={}, userId={})", recordId, requesterId);
+        return new MeetingAttendanceResponse(volunteer.getId(), volunteer.getName(), true);
+    }
+
+    public List<MeetingAttendanceResponse> getAttendances(Long requesterId, Long recordId) {
+        getStaffUser(requesterId);
+        if (!meetingRecordRepository.existsByIdAndIsDeletedFalse(recordId)) {
+            throw new BusinessException(MeetingRecordErrorCode.NOT_FOUND);
+        }
+
+        Set<Long> attendedIds = attendanceRepository.findAllByMeetingRecord_Id(recordId).stream()
+            .map(attendance -> attendance.getVolunteer().getId())
+            .collect(Collectors.toSet());
+
+        List<MeetingAttendanceResponse> attendances = userProxyService.getTeacherCandidatesOrderByName().stream()
+            .map(volunteer -> new MeetingAttendanceResponse(
+                volunteer.getId(), volunteer.getName(), attendedIds.contains(volunteer.getId())
+            ))
+            .toList();
+        log.debug("교학회의 출석 조회 완료 (recordId={}, userId={}, resultCount={})",
+            recordId, requesterId, attendances.size());
+        return attendances;
     }
 
     public MeetingRecordStatus[] getStatuses() {

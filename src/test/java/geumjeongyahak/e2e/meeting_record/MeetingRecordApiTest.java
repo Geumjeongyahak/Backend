@@ -533,6 +533,112 @@ class MeetingRecordApiTest extends BaseE2ETest {
         assertThat(meetingRecordRepository.findAll()).isEmpty();
     }
 
+    @Test
+    @DisplayName("수업 배정이 없는 봉사자도 본인 출석을 등록하고 회차별 출석 여부를 조회할 수 있다")
+    void attendance_isIndependentOfClassAssignmentAndScopedByMeeting() {
+        Long firstRecordId = createRecord(authorToken, "첫 교학회의", "안건");
+        Long secondRecordId = createRecord(authorToken, "다음 교학회의", "안건");
+        int attendeeId = userTestHelper.getUser(OTHER).getId().intValue();
+        int authorId = userTestHelper.getUser(AUTHOR).getId().intValue();
+        int guestId = userTestHelper.getUser(GUEST).getId().intValue();
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(otherToken))
+        .when()
+            .post("/api/v1/meeting-records/{recordId}/attendances", firstRecordId)
+        .then()
+            .statusCode(201)
+            .body("volunteerId", equalTo(attendeeId))
+            .body("attended", equalTo(true));
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .get("/api/v1/meeting-records/{recordId}/attendances", firstRecordId)
+        .then()
+            .statusCode(200)
+            .body("find { it.volunteerId == %d }.attended".formatted(attendeeId), equalTo(true))
+            .body("find { it.volunteerId == %d }.attended".formatted(authorId), equalTo(false))
+            .body("findAll { it.volunteerId == %d }".formatted(guestId), hasSize(0));
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .get("/api/v1/meeting-records/{recordId}/attendances", secondRecordId)
+        .then()
+            .statusCode(200)
+            .body("find { it.volunteerId == %d }.attended".formatted(attendeeId), equalTo(false));
+    }
+
+    @Test
+    @DisplayName("동일 회차에 중복 출석을 등록하면 409를 반환한다")
+    void registerAttendance_twice_returnsConflict() {
+        Long recordId = createRecord(authorToken, "교학회의", "안건");
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .post("/api/v1/meeting-records/{recordId}/attendances", recordId)
+        .then()
+            .statusCode(201);
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .post("/api/v1/meeting-records/{recordId}/attendances", recordId)
+        .then()
+            .statusCode(409)
+            .body("code", equalTo("BIZ001"));
+    }
+
+    @Test
+    @DisplayName("게스트는 교학회의 출석을 등록하거나 조회할 수 없다")
+    void attendance_asGuest_returnsForbidden() {
+        Long recordId = createRecord(authorToken, "교학회의", "안건");
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(guestToken))
+        .when()
+            .post("/api/v1/meeting-records/{recordId}/attendances", recordId)
+        .then()
+            .statusCode(403);
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(guestToken))
+        .when()
+            .get("/api/v1/meeting-records/{recordId}/attendances", recordId)
+        .then()
+            .statusCode(403);
+    }
+
+    @Test
+    @DisplayName("삭제된 회의록의 출석 등록과 조회는 404를 반환한다")
+    void attendance_forDeletedMeeting_returnsNotFound() {
+        Long recordId = createRecord(authorToken, "삭제할 교학회의", "안건");
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .delete("/api/v1/meeting-records/{recordId}", recordId)
+        .then()
+            .statusCode(204);
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .post("/api/v1/meeting-records/{recordId}/attendances", recordId)
+        .then()
+            .statusCode(404)
+            .body("code", equalTo("MR-001"));
+
+        given()
+            .header(AUTH_HEADER, getAuthHeader(authorToken))
+        .when()
+            .get("/api/v1/meeting-records/{recordId}/attendances", recordId)
+        .then()
+            .statusCode(404)
+            .body("code", equalTo("MR-001"));
+    }
+
     private Long createRecord(String token, String title, String agenda) {
         return given()
             .header(AUTH_HEADER, getAuthHeader(token))
