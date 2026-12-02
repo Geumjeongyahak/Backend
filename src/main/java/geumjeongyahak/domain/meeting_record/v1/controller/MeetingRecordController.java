@@ -11,6 +11,7 @@ import geumjeongyahak.domain.meeting_record.v1.dto.request.MeetingRecordSearchRe
 import geumjeongyahak.domain.meeting_record.v1.dto.request.UpdateAbsenceReportRequest;
 import geumjeongyahak.domain.meeting_record.v1.dto.request.UpdateMeetingRecordRequest;
 import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingAbsenceReportResponse;
+import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingAttendanceResponse;
 import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingRecordDetailResponse;
 import geumjeongyahak.domain.meeting_record.v1.dto.response.MeetingRecordSummaryResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
 import java.util.UUID;
 
 @Slf4j
@@ -151,6 +153,29 @@ public class MeetingRecordController {
         log.debug("DELETE /api/v1/meeting-records/{}/attachments/{}", recordId, fileId);
         meetingRecordService.detachAttachment(userDetails.getUserId(), recordId, fileId, userDetails.isAdmin());
         return ResponseEntity.noContent().build();
+    }
+
+    @PreAuthorize(STAFF_ONLY)
+    @Operation(summary = "본인 교학회의 출석 등록")
+    @PostMapping("/{recordId}/attendances")
+    public ResponseEntity<MeetingAttendanceResponse> registerAttendance(
+        @PathVariable Long recordId,
+        @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        log.debug("POST /api/v1/meeting-records/{}/attendances", recordId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+            .body(meetingRecordService.registerAttendance(userDetails.getUserId(), recordId));
+    }
+
+    @PreAuthorize(STAFF_ONLY)
+    @Operation(summary = "교학회의 회차별 출석 여부 조회")
+    @GetMapping("/{recordId}/attendances")
+    public ResponseEntity<List<MeetingAttendanceResponse>> getAttendances(
+        @PathVariable Long recordId,
+        @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        log.debug("GET /api/v1/meeting-records/{}/attendances", recordId);
+        return ResponseEntity.ok(meetingRecordService.getAttendances(userDetails.getUserId(), recordId));
     }
 
     @PreAuthorize(STAFF_ONLY)
