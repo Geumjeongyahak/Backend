@@ -14,6 +14,7 @@
 - [Lessons](./Lessons.md)
 - [Events](./Events.md)
 - [DailySchedules](./DailySchedules.md)
+- [MeetingRecords](./MeetingRecords.md)
 - [Requests](./Requests.md)
 - [PurchaseRequests](./PurchaseRequests.md)
 - [Channels](./Channels.md)
