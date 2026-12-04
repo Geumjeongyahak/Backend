@@ -15,7 +15,7 @@ fail() {
   exit 1
 }
 
-# --- shim: sudo 는 그대로 넘기고, apt-get·journalctl 은 기록만 한다 ---------------
+# --- shim: sudo 는 그대로 넘기고, apt-get·journalctl·dpkg 는 기록만 한다 ---------------
 SHIM="${WORK}/bin"
 mkdir -p "${SHIM}"
 CALLS="${WORK}/calls.log"
@@ -23,7 +23,7 @@ cat >"${SHIM}/sudo" <<'EOF'
 #!/usr/bin/env bash
 exec env "$@"
 EOF
-for cmd in apt-get journalctl; do
+for cmd in apt-get journalctl dpkg; do
   cat >"${SHIM}/${cmd}" <<EOF
 #!/usr/bin/env bash
 echo "${cmd} \$*" >> "${CALLS}"
@@ -75,6 +75,12 @@ left="$(cd "${dir}/releases" && ls -1 | sort | tr '\n' ' ')"
 grep -q '^apt-get .*clean' "${CALLS}" || fail "apt-get clean not called"
 grep -q '^journalctl --vacuum-size=' "${CALLS}" || fail "journalctl vacuum not called"
 grep -q '^apt-get .*autoremove --purge' "${CALLS}" || fail "apt-get autoremove --purge not called"
+# 멈춘 dpkg 를 먼저 끝내야 autoremove 가 돈다
+dpkg_at="$(grep -n '^dpkg --configure -a' "${CALLS}" | head -1 | cut -d: -f1 || true)"
+fix_at="$(grep -n '^apt-get .*-f install -y' "${CALLS}" | head -1 | cut -d: -f1 || true)"
+autoremove_at="$(grep -n '^apt-get .*autoremove' "${CALLS}" | head -1 | cut -d: -f1 || true)"
+[[ -n "${dpkg_at}" && -n "${fix_at}" ]] || fail "cleanup must repair dpkg: $(cat "${CALLS}")"
+(( dpkg_at < autoremove_at && fix_at < autoremove_at )) || fail "dpkg repair must run before autoremove"
 
 # 3. 기본 보관 개수는 5개다 -------------------------------------------------------
 dir="$(new_app_dir default-keep)"
@@ -98,6 +104,27 @@ fi
 grep -q 'free' <<<"${out}" || fail "low-space failure should report free space: ${out}"
 [[ "$(readlink "${dir}/app.jar")" == "releases/r01.jar" ]] || fail "release switched despite low disk"
 
+# 7. 한 번도 뜨지 못한 업로드가 되돌리기 후보(이력)를 밀어내지 않는다 ----------------
+dir="${WORK}/app-history"
+mkdir -p "${dir}/releases"
+n=0
+for sha in g1 g2 g3 f1 f2 f3 f4 f5 f6 f7; do
+  n=$((n + 1))
+  : >"${dir}/releases/${sha}.jar"
+  touch -t "$(printf '20260101%04d' "${n}")" "${dir}/releases/${sha}.jar"
+done
+printf 'g1\ng2\ng3\n' >"${dir}/releases/.history"
+ln -s "releases/g3.jar" "${dir}/app.jar"
+RELEASES_KEEP=5 MIN_FREE_MB=0 run_switch_fn "${dir}" cleanup_disk f7 >/dev/null 2>&1 || fail "cleanup_disk failed"
+left="$(cd "${dir}/releases" && ls -1 *.jar | sort | tr '\n' ' ')"
+[[ "${left}" == "f7.jar g1.jar g2.jar g3.jar " ]] || fail "failed uploads should not evict healthy releases: ${left}"
+
+# 8. 헬스 체크를 통과한 릴리스는 이력에 남고, 같은 SHA 는 한 번만 센다 -------------
+run_switch_fn "${dir}" record_release f7
+run_switch_fn "${dir}" record_release g1
+recent="$(RELEASES_KEEP=3 run_switch_fn "${dir}" recent_releases | tr '\n' ' ')"
+[[ "${recent}" == "g1 f7 g3 " ]] || fail "recent_releases should be newest-first and unique: ${recent}"
+
 # 6. apt 자가 복구가 기본 패키지 설치보다 앞에 있다 --------------------------------
 line_of() { grep -n -F -- "$1" "${APP_INSTALL}" | head -1 | cut -d: -f1 || true; }
 configure_line="$(line_of 'dpkg --configure -a')"
@@ -108,5 +135,11 @@ install_line="$(line_of 'install -y "${BASE_PACKAGES[@]}"')"
 [[ -n "${install_line}" ]] || fail "01_install-app-service.sh must install BASE_PACKAGES"
 (( configure_line < install_line && fix_line < install_line )) \
   || fail "apt self-repair must come before installing base packages"
+# 의존 패키지가 빠져 dpkg --configure -a 가 실패해도 -f install 까지 간다
+grep -Fq 'if ! sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a' "${APP_INSTALL}" \
+  || fail "first dpkg --configure -a must not abort the script"
+# 본문 apt-get update 를 건너뛸 수 있으므로 Caddy 설치는 스스로 인덱스를 갱신한다
+caddy_update="$(grep -n -A2 'command -v caddy' "${APP_INSTALL}" | grep -m1 'apt-get update' || true)"
+[[ -n "${caddy_update}" ]] || fail "configure_caddy must apt-get update before installing prerequisites"
 
 echo "ok release-cleanup-test"

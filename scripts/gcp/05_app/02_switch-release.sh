@@ -5,8 +5,9 @@
 #   02_switch-release.sh --list            보관된 릴리스와 지금 릴리스
 #
 # 배치 (APP_DIR, 기본 ~/app-dev):
-#   releases/<sha>.jar   CI가 초록인 커밋의 jar. 최근 RELEASES_KEEP 개만 남긴다
-#                        (지금 릴리스와 전환 대상은 개수와 상관없이 남긴다)
+#   releases/<sha>.jar   CI가 초록인 커밋의 jar
+#   releases/.history    헬스 체크를 통과한 릴리스, 한 줄에 하나. 최근 RELEASES_KEEP 개의 jar 만 남긴다
+#                        (지금 릴리스와 전환 대상은 개수와 상관없이 남긴다. 한 번도 뜨지 못한 jar 는 지운다)
 #   app.jar -> releases/<sha>.jar   systemd 가 띄우는 경로 (01_install-app-service.sh 의 JAR_PATH)
 #
 # 전환 전에 디스크를 정리한다 (#259): 오래된 jar, apt 캐시, journal, 쓰지 않는 커널.
@@ -28,6 +29,7 @@ APT_LOCK_TIMEOUT="${APT_LOCK_TIMEOUT:-120}"
 INSTALL_SCRIPT="${INSTALL_SCRIPT:-${APP_DIR}/01_install-app-service.sh}"
 
 RELEASES_DIR="${APP_DIR}/releases"
+HISTORY="${RELEASES_DIR}/.history"
 APP_JAR="${APP_DIR}/app.jar"
 
 current_release() {
@@ -80,14 +82,35 @@ wait_healthy() {
   return 1
 }
 
-# 최신 RELEASES_KEEP 개만 남긴다. 지금 릴리스와 인자로 받은 릴리스(전환 대상)는 지우지 않는다
+# 이력 파일이 없던 VM(이 기능 이전 배포)은 지금 있는 jar 를 오래된 순으로 이력에 올린다
+seed_history() {
+  [[ -f "${HISTORY}" ]] && return 0
+  ls -1tr "${RELEASES_DIR}"/*.jar 2>/dev/null | while read -r jar; do
+    basename "${jar}" .jar
+  done >"${HISTORY}"
+}
+
+record_release() {
+  echo "$1" >>"${HISTORY}"
+}
+
+# 이력에서 최근에 뜬 RELEASES_KEEP 개 (같은 SHA 는 한 번만)
+recent_releases() {
+  awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) if (!seen[line[i]]++) print line[i] }' "${HISTORY}" \
+    | head -n "${RELEASES_KEEP}"
+}
+
+# 지킬 것: 최근에 뜬 RELEASES_KEEP 개, 지금 릴리스, 인자로 받은 릴리스(전환 대상).
+# 그 밖의 jar 는 지운다. 업로드만 되고 한 번도 뜨지 못한 jar 가 되돌리기 후보를 밀어내지 않는다
 prune() {
-  local keep_current keep_target="${1:-}"
-  keep_current="$(current_release)"
-  ls -1t "${RELEASES_DIR}"/*.jar 2>/dev/null | tail -n "+$((RELEASES_KEEP + 1))" | while read -r jar; do
-    local sha
+  local keep_target="${1:-}" keep
+  seed_history
+  keep="$(recent_releases; current_release; echo "${keep_target}")"
+  local jar sha
+  for jar in "${RELEASES_DIR}"/*.jar; do
+    [[ -e "${jar}" ]] || continue
     sha="$(basename "${jar}" .jar)"
-    [[ "${sha}" == "${keep_current}" || "${sha}" == "${keep_target}" ]] && continue
+    grep -Fqx -- "${sha}" <<<"${keep}" && continue
     rm -f "${jar}"
     echo "pruned ${sha}"
   done
@@ -107,10 +130,15 @@ try_cleanup() {
 cleanup_disk() {
   local target="$1"
   echo "disk before cleanup: $(free_mb)MB free"
+  local apt_lock=(-o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}")
   prune "${target}"
-  try_cleanup sudo apt-get -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}" clean
+  try_cleanup sudo apt-get "${apt_lock[@]}" clean
   try_cleanup sudo journalctl --vacuum-size="${JOURNAL_MAX_SIZE}"
-  try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}" autoremove --purge -y
+  # 커널 업데이트가 중간에 멈춘 VM 은 dpkg 를 먼저 끝내야 autoremove 가 돈다
+  try_cleanup sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+  try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" -f install -y
+  try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" autoremove --purge -y
+  try_cleanup sudo apt-get "${apt_lock[@]}" clean
 
   local free
   free="$(free_mb)"
@@ -156,6 +184,7 @@ main() {
 
   if wait_healthy; then
     echo "healthy on ${target}"
+    record_release "${target}"
     prune
     return 0
   fi

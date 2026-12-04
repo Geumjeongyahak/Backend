@@ -287,6 +287,8 @@ configure_caddy() {
   fi
 
   if ! command -v caddy >/dev/null 2>&1; then
+    # 기본 패키지가 이미 있으면 본문의 apt-get update 를 건너뛰므로 여기서 인덱스를 갱신한다
+    sudo apt-get update
     sudo apt-get install -y debian-keyring debian-archive-keyring apt-transport-https
     sudo rm -f /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
@@ -330,8 +332,13 @@ APT_LOCK_TIMEOUT="${APT_LOCK_TIMEOUT:-120}"
 APT_OPTS=(-o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}")
 BASE_PACKAGES=(ca-certificates curl gnupg openjdk-21-jre-headless)
 
-sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+# dpkg --configure -a 는 의존 패키지가 빠져 있으면 실패한다. 빠진 것은 apt-get -f install 이 채우고,
+# 마지막 dpkg --configure -a 가 남은 것을 마저 설정한다. 이것까지 실패하면 여기서 멈춘다
+if ! sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a; then
+  echo "warning: dpkg --configure -a failed; trying apt-get -f install" >&2
+fi
 sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y
+sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
 
 packages_installed() {
   local pkg
