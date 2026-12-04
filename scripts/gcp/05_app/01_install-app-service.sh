@@ -324,8 +324,27 @@ if [[ ! -f "${ENV_PATH}" ]]; then
   exit 1
 fi
 
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl gnupg openjdk-21-jre-headless
+# 커널 자동 업데이트가 디스크 부족 등으로 멈추면 패키지가 반쯤 설치된 채 남고,
+# 그 뒤로 apt 는 어떤 설치도 거절한다 (#259). 설치 전에 먼저 마저 끝낸다.
+APT_LOCK_TIMEOUT="${APT_LOCK_TIMEOUT:-120}"
+APT_OPTS=(-o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}")
+BASE_PACKAGES=(ca-certificates curl gnupg openjdk-21-jre-headless)
+
+sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y
+
+packages_installed() {
+  local pkg
+  for pkg in "$@"; do
+    dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q '^install ok installed$' || return 1
+  done
+}
+
+# 이미 다 있으면 배포 때마다 apt 를 부르지 않는다
+if ! packages_installed "${BASE_PACKAGES[@]}"; then
+  sudo apt-get "${APT_OPTS[@]}" update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y "${BASE_PACKAGES[@]}"
+fi
 if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
