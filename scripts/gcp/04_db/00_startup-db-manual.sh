@@ -20,9 +20,6 @@ apt-get install -y \
   postgresql-contrib \
   prometheus-postgres-exporter
 
-if ! command -v tailscale >/dev/null 2>&1; then
-  curl -fsSL https://tailscale.com/install.sh | sh
-fi
 
 mkdir -p "${DB_DIR}" /opt/gjlearn
 

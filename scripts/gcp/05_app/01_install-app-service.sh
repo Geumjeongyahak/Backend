@@ -33,6 +33,7 @@ configure_tailscale() {
   local auth_key="${TAILSCALE_AUTHKEY:-}"
   local tags="${TAILSCALE_TAGS:-}"
   local accept_dns="${TAILSCALE_ACCEPT_DNS:-}"
+  local advertise_routes="${TAILSCALE_ADVERTISE_ROUTES:-}"
 
   if [[ -z "${auth_key}" ]]; then
     auth_key="$(read_env_value TAILSCALE_AUTHKEY)"
@@ -43,15 +44,31 @@ configure_tailscale() {
   if [[ -z "${accept_dns}" ]]; then
     accept_dns="$(read_env_value TAILSCALE_ACCEPT_DNS)"
   fi
+  if [[ -z "${advertise_routes}" ]]; then
+    advertise_routes="$(read_env_value TAILSCALE_ADVERTISE_ROUTES)"
+  fi
   accept_dns="${accept_dns:-false}"
+
+  if [[ -n "${advertise_routes}" ]]; then
+    printf 'net.ipv4.ip_forward = 1\n' | sudo tee /etc/sysctl.d/99-gjlearn-tailscale-router.conf >/dev/null
+    sudo sysctl --system >/dev/null
+  fi
 
   sudo systemctl enable --now tailscaled
 
   if sudo tailscale ip -4 >/dev/null 2>&1; then
     sudo tailscale set --accept-dns="${accept_dns}"
+    if [[ -n "${advertise_routes}" ]]; then
+      sudo tailscale set --advertise-routes="${advertise_routes}" 2>/dev/null \
+        || sudo tailscale up --reset --advertise-routes="${advertise_routes}" --accept-dns="${accept_dns}"
+    fi
     if [[ -n "${tags}" ]]; then
+      local tag_up_args=(--reset --advertise-tags="${tags}" --accept-dns="${accept_dns}")
+      if [[ -n "${advertise_routes}" ]]; then
+        tag_up_args+=(--advertise-routes="${advertise_routes}")
+      fi
       sudo tailscale set --advertise-tags="${tags}" 2>/dev/null \
-        || sudo tailscale up --reset --advertise-tags="${tags}" --accept-dns="${accept_dns}"
+        || sudo tailscale up "${tag_up_args[@]}"
     fi
     echo "tailscale already authenticated: $(sudo tailscale ip -4)"
     return 0
@@ -61,6 +78,9 @@ configure_tailscale() {
     local up_args=(--auth-key="${auth_key}" --accept-dns="${accept_dns}")
     if [[ -n "${tags}" ]]; then
       up_args+=(--advertise-tags="${tags}")
+    fi
+    if [[ -n "${advertise_routes}" ]]; then
+      up_args+=(--advertise-routes="${advertise_routes}")
     fi
     sudo tailscale up "${up_args[@]}"
     echo "tailscale authenticated: $(sudo tailscale ip -4)"
@@ -74,7 +94,8 @@ Run this once on the VM and open the printed URL:
 
 For non-interactive setup, set TAILSCALE_AUTHKEY in the environment or in the app .env file, then rerun this script.
 To advertise ACL tags, also set TAILSCALE_TAGS as a comma-separated list such as tag:gjlearn-app,tag:prod.
-This simple-node setup intentionally does not advertise subnet routes; set TAILSCALE_ACCEPT_DNS=false to preserve GCE DNS.
+To route private DB traffic through the App VM, set TAILSCALE_ADVERTISE_ROUTES to the GCP subnet CIDR, then approve the route in Tailscale.
+Set TAILSCALE_ACCEPT_DNS=false to preserve GCE DNS.
 EOF
 }
 
@@ -266,6 +287,8 @@ configure_caddy() {
   fi
 
   if ! command -v caddy >/dev/null 2>&1; then
+    # 기본 패키지가 이미 있으면 본문의 apt-get update 를 건너뛰므로 여기서 인덱스를 갱신한다
+    sudo apt-get update
     sudo apt-get install -y debian-keyring debian-archive-keyring apt-transport-https
     sudo rm -f /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
@@ -303,8 +326,37 @@ if [[ ! -f "${ENV_PATH}" ]]; then
   exit 1
 fi
 
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl gnupg openjdk-21-jre-headless
+# 커널 자동 업데이트가 디스크 부족 등으로 멈추면 패키지가 반쯤 설치된 채 남고,
+# 그 뒤로 apt 는 어떤 설치도 거절한다 (#259). 설치 전에 먼저 마저 끝낸다.
+APT_LOCK_TIMEOUT="${APT_LOCK_TIMEOUT:-120}"
+APT_OPTS=(-o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}")
+BASE_PACKAGES=(ca-certificates curl gnupg openjdk-21-jre-headless)
+
+# dpkg --configure -a 는 의존 패키지가 빠져 있으면 실패한다. 빠진 것은 apt-get -f install 이 채우고,
+# 마지막 dpkg --configure -a 가 남은 것을 마저 설정한다. 이것까지 실패하면 여기서 멈춘다
+if ! sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a; then
+  echo "warning: dpkg --configure -a failed; trying apt-get -f install" >&2
+fi
+# 인덱스가 낡아 받을 패키지가 미러에서 사라졌으면(404) 인덱스를 갱신하고 한 번 더 시도한다
+if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y; then
+  echo "warning: apt-get -f install failed; refreshing package index and retrying" >&2
+  sudo apt-get "${APT_OPTS[@]}" update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y
+fi
+sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+
+packages_installed() {
+  local pkg
+  for pkg in "$@"; do
+    dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q '^install ok installed$' || return 1
+  done
+}
+
+# 이미 다 있으면 배포 때마다 apt 를 부르지 않는다
+if ! packages_installed "${BASE_PACKAGES[@]}"; then
+  sudo apt-get "${APT_OPTS[@]}" update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y "${BASE_PACKAGES[@]}"
+fi
 if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi

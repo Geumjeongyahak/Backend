@@ -6,44 +6,6 @@ ENV_PATH="${ENV_PATH:-${DB_DIR}/.env}"
 POSTGRES_SERVICE="${POSTGRES_SERVICE:-postgresql}"
 POSTGRES_EXPORTER_SERVICE="${POSTGRES_EXPORTER_SERVICE:-prometheus-postgres-exporter}"
 
-configure_tailscale() {
-  local auth_key="${TAILSCALE_AUTHKEY:-}"
-  local tags="${TAILSCALE_TAGS:-}"
-  local accept_dns="${TAILSCALE_ACCEPT_DNS:-false}"
-
-  sudo systemctl enable --now tailscaled
-
-  if sudo tailscale ip -4 >/dev/null 2>&1; then
-    sudo tailscale set --accept-dns="${accept_dns}"
-    if [[ -n "${tags}" ]]; then
-      sudo tailscale set --advertise-tags="${tags}" 2>/dev/null \
-        || sudo tailscale up --reset --advertise-tags="${tags}" --accept-dns="${accept_dns}"
-    fi
-    echo "tailscale already authenticated: $(sudo tailscale ip -4)"
-    return 0
-  fi
-
-  if [[ -n "${auth_key}" ]]; then
-    local up_args=(--auth-key="${auth_key}" --accept-dns="${accept_dns}")
-    if [[ -n "${tags}" ]]; then
-      up_args+=(--advertise-tags="${tags}")
-    fi
-    sudo tailscale up "${up_args[@]}"
-    echo "tailscale authenticated: $(sudo tailscale ip -4)"
-    return 0
-  fi
-
-  cat <<'EOF'
-tailscale is installed but not authenticated.
-Run this once on the VM and open the printed URL:
-  sudo tailscale up
-
-For non-interactive setup, set TAILSCALE_AUTHKEY in the environment or in the db .env file, then rerun this script.
-To advertise ACL tags, also set TAILSCALE_TAGS as a comma-separated list such as tag:gjlearn-db,tag:prod.
-This simple-node setup intentionally does not advertise subnet routes; set TAILSCALE_ACCEPT_DNS=false to preserve GCE DNS.
-EOF
-}
-
 configure_ops_agent() {
   if ! dpkg -s google-cloud-ops-agent >/dev/null 2>&1; then
     curl -fsSLo /tmp/add-google-cloud-ops-agent-repo.sh \
@@ -114,17 +76,13 @@ set +a
 : "${POSTGRES_USER:?missing POSTGRES_USER}"
 : "${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD}"
 : "${ENVIRONMENT:?missing ENVIRONMENT}"
+: "${APP_DB_CIDR:?missing APP_DB_CIDR}"
 DB_PORT="${DB_PORT:-5432}"
 DB_LISTEN_ADDRESS="${DB_LISTEN_ADDRESS:-*}"
-APP_DB_CIDR="${APP_DB_CIDR:-100.64.0.0/10}"
 POSTGRES_EXPORTER_PORT="${POSTGRES_EXPORTER_PORT:-9187}"
 
 sudo apt-get update
 sudo apt-get install -y ca-certificates curl postgresql postgresql-contrib prometheus-postgres-exporter
-if ! command -v tailscale >/dev/null 2>&1; then
-  curl -fsSL https://tailscale.com/install.sh | sh
-fi
-configure_tailscale
 if systemctl list-unit-files prometheus-node-exporter.service >/dev/null 2>&1; then
   sudo systemctl disable --now prometheus-node-exporter
   sudo apt-get remove -y prometheus-node-exporter

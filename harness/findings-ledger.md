@@ -36,3 +36,17 @@ codex 리뷰 지적 한 건이 한 행이다. **반려한 것도 적는다** —
 | 2026-10-01 | #242 | P2 | local | 같은 칸 충돌을 정렬 후 이웃끼리만 비교해 09–12 / 11:30–13 같은 참여자가 failures에서 빠진다 | 수용 | 같은 칸 안 모든 쌍 비교. 단위 테스트 |
 | 2026-10-01 | #242 | P2 | local | 새 기간에 그 요일이 없어도 같은 칸 시간 겹침을 충돌로 거절해 과목 생성 판정과 다르다 | 수용 | 새 기간에 그 요일이 있을 때만 같은 칸 충돌. 단위 테스트 |
 | 2026-10-01 | #242 | P2 | blocking | 복사가 교사 하루치 일정(#199)을 검사해, 같은 입력을 과목 생성 API(`createSubject`, #199 미검사)와 다르게 판정한다 (`SubjectCopyService`) | 반려 | 복사는 «생성 + 교사 배정»이고 #199는 교사 배정 규칙이다(`PATCH /teacher`·일괄 배정이 적용). 빼면 배정 API가 막는 상태를 복사가 만든다. `createSubject`가 교사 지정 시 #199를 안 보는 것은 기존 빈틈이라 범위 밖 — plan·PR에 적음 |
+| 2026-12-04 | #259 | P1 | blocking | `dpkg --configure -a`가 의존 패키지 누락으로 실패하면 `set -e`로 `apt-get -f install`에 못 간다 (`01_install-app-service.sh`) | 수용 | 첫 configure 실패는 경고, -f install 뒤 다시 configure. 2026-12-04 dev VM 실제 상황과 같음 |
+| 2026-12-04 | #259 | P2 | blocking | 전환 전 정리에서 dpkg가 멈춘 채면 autoremove가 거절돼 커널을 못 지우고 공간 검사에 걸린다 (`02_switch-release.sh`) | 수용 | autoremove 전에 dpkg 복구·-f install. 셸 테스트로 순서 확인 |
+| 2026-12-04 | #259 | P2 | blocking | 전환 전 prune이 mtime 기준이라 실패한 업로드가 검증된 되돌리기 후보를 밀어낸다 | 수용 | 헬스 통과 릴리스를 `releases/.history`에 기록하고 그 기준으로 보관 |
+| 2026-12-04 | #259 | P2 | blocking | 기본 패키지 apt를 건너뛰면 Caddy 첫 설치 전 인덱스 갱신이 없다 | 수용 | configure_caddy 안에서 apt-get update |
+| 2026-12-04 | #259 | P1 | blast | `.history`가 비어 있으면(쓰기 실패) 초기화된 것으로 보고 후보를 다 지운다 | 수용 | 임시 파일에 쓴 뒤 mv, 비어 있으면 prune 건너뜀 |
+| 2026-12-04 | #259 | P2 | local | 이력이 없는 VM의 첫 정리에서 방금 올린 전환 대상이 이력에 들어간다 | 수용 | seed에서 전환 대상 제외 |
+| 2026-12-04 | #259 | P2 | blocking | `apt-get -f install`이 낡은 인덱스로 404면 설치 스크립트가 update 전에 멈춘다 | 수용 | 실패 시 update 후 한 번 재시도 |
+| 2026-12-04 | #259 | P2 | blocking | 재시작(설치 스크립트)이 실패하면 `set -e`로 끝나 app.jar가 검증 안 된 릴리스를 가리킨 채 남는다 | 수용 | restart 실패도 헬스 실패처럼 이전 릴리스로 되돌림. 셸 테스트 |
+| 2026-12-04 | #259 | P2 | blocking | 전환 전 정리에서 -f install 404 시 인덱스 갱신이 없어 autoremove까지 못 간다 | 수용 | 정리에서도 update 후 재시도 |
+| 2026-12-04 | #259 | P2 | local | 이력이 없는 VM에서 첫 전환이 검증된 SHA로의 롤백이고 공간 부족으로 중단되면 그 SHA가 이력에서 빠져 이후 정리된다 | 수용(후속) | 3회차 예산 규칙: local은 원장에 적고 후속. 이력 없는 VM은 dev·prod 각 1회뿐 |
+| 2026-12-04 | #259 | P2 | blocking | 업로드 뒤 전환 전에 다른 SHA로 롤백하면 prune이 대기 중인 jar를 지운다 | 반려 | 업로드와 전환은 같은 step이고 rollback.yml이 deploy-dev/prod와 같은 concurrency 그룹(`deploy-${environment}`, cancel 안 함)이라 사이에 끼지 못한다. 전환 못 한 jar는 실패한 배포의 것이라 지우는 게 의도 |
+| 2026-12-04 | #259 | P2 | blocking | JRE가 자동 설치로 표시된 이미지에서는 새 autoremove가 openjdk를 지운다 | 수용 | autoremove 전에 `apt-mark manual openjdk-21-jre-headless`. dev VM은 수동 표시라 해당 없었음 |
+| 2026-12-04 | #259 | P2 | local | 이력이 없는 VM에서 첫 seed가 실패한 뒤 배포가 성공하면 record_release가 새 SHA만 든 이력을 만들어 다음 정리가 이전 정상 jar를 모두 지운다 | 수용 | record_release 전에 seed_history, 실패하면 기록 안 함. 같은 자리 3회째라 사람에게 설계 판단을 받음(A: 유지 + 한 줄) |
+| 2026-12-04 | #259 | P2 | speculative | 별도 /boot가 가득 차 커널 의존성이 깨지면 루트 정리로는 복구되지 않는다 | 반려 | 이번 변경이 만든 조건이 아님. dev VM /boot 881MB 중 21% 사용, 이번 장애는 루트 디스크 |
