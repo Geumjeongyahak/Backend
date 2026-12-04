@@ -153,7 +153,11 @@ cleanup_disk() {
   try_cleanup sudo journalctl --vacuum-size="${JOURNAL_MAX_SIZE}"
   # 커널 업데이트가 중간에 멈춘 VM 은 dpkg 를 먼저 끝내야 autoremove 가 돈다
   try_cleanup sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
-  try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" -f install -y
+  if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" -f install -y; then
+    # 인덱스가 낡아 받을 패키지가 미러에서 사라졌으면(404) 갱신하고 한 번 더 시도한다
+    try_cleanup sudo apt-get "${apt_lock[@]}" update
+    try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" -f install -y
+  fi
   try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" autoremove --purge -y
   try_cleanup sudo apt-get "${apt_lock[@]}" clean
 
@@ -197,21 +201,21 @@ main() {
 
   echo "switch: ${previous:-(none)} -> ${target}"
   point_to "${target}"
-  restart
 
-  if wait_healthy; then
+  # 재시작(설치 스크립트)이 실패해도 헬스 체크 실패와 똑같이 이전 릴리스로 되돌린다.
+  # 그냥 끝내면 검증 안 된 릴리스를 app.jar 가 가리킨 채 남는다
+  if restart && wait_healthy; then
     echo "healthy on ${target}"
     record_release "${target}"
     prune
     return 0
   fi
 
-  echo "unhealthy on ${target} after ${HEALTH_TIMEOUT_SECONDS}s" >&2
+  echo "restart failed or unhealthy on ${target} within ${HEALTH_TIMEOUT_SECONDS}s" >&2
   if [[ -n "${previous}" && "${previous}" != "${target}" ]]; then
     echo "rolling back to ${previous}" >&2
     point_to "${previous}"
-    restart
-    if wait_healthy; then
+    if restart && wait_healthy; then
       echo "rolled back to ${previous}" >&2
     else
       echo "rollback to ${previous} is also unhealthy" >&2

@@ -30,6 +30,13 @@ echo "${cmd} \$*" >> "${CALLS}"
 if [[ -n "\${SHIM_FAIL:-}" ]]; then exit 1; fi
 EOF
 done
+# BSD mv(macOS)에는 -T 가 없다. 대상이 파일 심링크라 -T 를 빼도 같은 동작이다
+cat >"${SHIM}/mv" <<'EOF'
+#!/usr/bin/env bash
+args=()
+for a in "$@"; do [[ "${a}" == "-T" ]] || args+=("${a}"); done
+exec /bin/mv "${args[@]}"
+EOF
 chmod +x "${SHIM}"/*
 
 new_app_dir() {
@@ -147,6 +154,29 @@ dir="$(new_app_dir empty-history)"
 RELEASES_KEEP=1 MIN_FREE_MB=0 run_switch_fn "${dir}" cleanup_disk r02 >/dev/null 2>&1 || fail "cleanup_disk failed"
 count="$(ls -1 "${dir}/releases"/*.jar | wc -l | tr -d ' ')"
 [[ "${count}" == "10" ]] || fail "empty history must not prune anything, ${count} left"
+
+# 11. 재시작(설치 스크립트)이 실패하면 이전 릴리스로 되돌리고 실패한다 -------------
+dir="$(new_app_dir restart-fails)"
+prev="$(printf 'b%.0s' $(seq 1 40))"
+next="$(printf 'c%.0s' $(seq 1 40))"
+: >"${dir}/releases/${prev}.jar"
+: >"${dir}/releases/${next}.jar"
+ln -sfn "releases/${prev}.jar" "${dir}/app.jar"
+printf '#!/usr/bin/env bash\nexit 2\n' >"${WORK}/failing-install.sh"
+chmod +x "${WORK}/failing-install.sh"
+if out="$(PATH="${SHIM}:${PATH}" APP_DIR="${dir}" MIN_FREE_MB=0 HEALTH_TIMEOUT_SECONDS=0 \
+  INSTALL_SCRIPT="${WORK}/failing-install.sh" "${SWITCH}" "${next}" 2>&1)"; then
+  fail "switch should fail when restart fails"
+fi
+[[ "$(readlink "${dir}/app.jar")" == "releases/${prev}.jar" ]] \
+  || fail "restart failure must roll app.jar back: $(readlink "${dir}/app.jar") / ${out}"
+
+# 12. 정리 중 -f install 이 실패하면 인덱스를 갱신하고 다시 시도한다 -----------------
+dir="$(new_app_dir stale-index)"
+: >"${CALLS}"
+SHIM_FAIL=1 MIN_FREE_MB=0 run_switch_fn "${dir}" cleanup_disk r01 >/dev/null 2>&1 || fail "cleanup_disk failed"
+grep -q '^apt-get .* update$' "${CALLS}" || fail "cleanup must refresh apt index when -f install fails"
+[[ "$(grep -c -- '-f install -y' "${CALLS}")" == "2" ]] || fail "cleanup must retry -f install once"
 
 # 6. apt 자가 복구가 기본 패키지 설치보다 앞에 있다 --------------------------------
 line_of() { grep -n -F -- "$1" "${APP_INSTALL}" | head -1 | cut -d: -f1 || true; }
