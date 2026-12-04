@@ -158,6 +158,8 @@ cleanup_disk() {
     try_cleanup sudo apt-get "${apt_lock[@]}" update
     try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" -f install -y
   fi
+  # 이미지에 따라 JRE 가 자동 설치로 표시돼 있으면 autoremove 가 앱 런타임을 지운다. 먼저 수동으로 못박는다
+  try_cleanup sudo apt-mark manual openjdk-21-jre-headless
   try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_lock[@]}" autoremove --purge -y
   try_cleanup sudo apt-get "${apt_lock[@]}" clean
 

@@ -15,7 +15,7 @@ fail() {
   exit 1
 }
 
-# --- shim: sudo 는 그대로 넘기고, apt-get·journalctl·dpkg 는 기록만 한다 ---------------
+# --- shim: sudo 는 그대로 넘기고, apt-get·apt-mark·journalctl·dpkg 는 기록만 한다 ---------------
 SHIM="${WORK}/bin"
 mkdir -p "${SHIM}"
 CALLS="${WORK}/calls.log"
@@ -23,7 +23,7 @@ cat >"${SHIM}/sudo" <<'EOF'
 #!/usr/bin/env bash
 exec env "$@"
 EOF
-for cmd in apt-get journalctl dpkg; do
+for cmd in apt-get apt-mark journalctl dpkg; do
   cat >"${SHIM}/${cmd}" <<EOF
 #!/usr/bin/env bash
 echo "${cmd} \$*" >> "${CALLS}"
@@ -88,6 +88,9 @@ fix_at="$(grep -n '^apt-get .*-f install -y' "${CALLS}" | head -1 | cut -d: -f1 
 autoremove_at="$(grep -n '^apt-get .*autoremove' "${CALLS}" | head -1 | cut -d: -f1 || true)"
 [[ -n "${dpkg_at}" && -n "${fix_at}" ]] || fail "cleanup must repair dpkg: $(cat "${CALLS}")"
 (( dpkg_at < autoremove_at && fix_at < autoremove_at )) || fail "dpkg repair must run before autoremove"
+# autoremove 가 앱 런타임(JRE)을 지우지 않게 먼저 수동 설치로 표시한다
+mark_at="$(grep -n '^apt-mark manual openjdk-21-jre-headless' "${CALLS}" | head -1 | cut -d: -f1 || true)"
+[[ -n "${mark_at}" ]] && (( mark_at < autoremove_at )) || fail "JRE must be marked manual before autoremove"
 
 # 3. 기본 보관 개수는 5개다 -------------------------------------------------------
 dir="$(new_app_dir default-keep)"

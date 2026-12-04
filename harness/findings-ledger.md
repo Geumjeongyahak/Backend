@@ -46,3 +46,5 @@ codex 리뷰 지적 한 건이 한 행이다. **반려한 것도 적는다** —
 | 2026-12-04 | #259 | P2 | blocking | 재시작(설치 스크립트)이 실패하면 `set -e`로 끝나 app.jar가 검증 안 된 릴리스를 가리킨 채 남는다 | 수용 | restart 실패도 헬스 실패처럼 이전 릴리스로 되돌림. 셸 테스트 |
 | 2026-12-04 | #259 | P2 | blocking | 전환 전 정리에서 -f install 404 시 인덱스 갱신이 없어 autoremove까지 못 간다 | 수용 | 정리에서도 update 후 재시도 |
 | 2026-12-04 | #259 | P2 | local | 이력이 없는 VM에서 첫 전환이 검증된 SHA로의 롤백이고 공간 부족으로 중단되면 그 SHA가 이력에서 빠져 이후 정리된다 | 수용(후속) | 3회차 예산 규칙: local은 원장에 적고 후속. 이력 없는 VM은 dev·prod 각 1회뿐 |
+| 2026-12-04 | #259 | P2 | blocking | 업로드 뒤 전환 전에 다른 SHA로 롤백하면 prune이 대기 중인 jar를 지운다 | 반려 | 업로드와 전환은 같은 step이고 rollback.yml이 deploy-dev/prod와 같은 concurrency 그룹(`deploy-${environment}`, cancel 안 함)이라 사이에 끼지 못한다. 전환 못 한 jar는 실패한 배포의 것이라 지우는 게 의도 |
+| 2026-12-04 | #259 | P2 | blocking | JRE가 자동 설치로 표시된 이미지에서는 새 autoremove가 openjdk를 지운다 | 수용 | autoremove 전에 `apt-mark manual openjdk-21-jre-headless`. dev VM은 수동 표시라 해당 없었음 |
