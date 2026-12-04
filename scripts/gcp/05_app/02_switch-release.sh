@@ -82,16 +82,25 @@ wait_healthy() {
   return 1
 }
 
-# 이력 파일이 없던 VM(이 기능 이전 배포)은 지금 있는 jar 를 오래된 순으로 이력에 올린다
+# 이력 파일이 없던 VM(이 기능 이전 배포)은 지금 있는 jar 를 오래된 순으로 이력에 올린다.
+# 전환 대상은 아직 뜬 적이 없으므로 넣지 않는다. 임시 파일에 다 쓴 뒤에 바꿔 끼운다
 seed_history() {
+  local target="${1:-}"
   [[ -f "${HISTORY}" ]] && return 0
+  local tmp="${HISTORY}.tmp"
   ls -1tr "${RELEASES_DIR}"/*.jar 2>/dev/null | while read -r jar; do
-    basename "${jar}" .jar
-  done >"${HISTORY}"
+    local sha
+    sha="$(basename "${jar}" .jar)"
+    [[ "${sha}" == "${target}" ]] || echo "${sha}"
+  done >"${tmp}"
+  mv -f "${tmp}" "${HISTORY}"
 }
 
+# 기록에 실패해도(디스크 부족) 이미 건강한 전환을 실패로 만들지 않는다
 record_release() {
-  echo "$1" >>"${HISTORY}"
+  if ! echo "$1" >>"${HISTORY}"; then
+    echo "warning: could not record $1 in ${HISTORY}" >&2
+  fi
 }
 
 # 이력에서 최근에 뜬 RELEASES_KEEP 개 (같은 SHA 는 한 번만)
@@ -104,7 +113,15 @@ recent_releases() {
 # 그 밖의 jar 는 지운다. 업로드만 되고 한 번도 뜨지 못한 jar 가 되돌리기 후보를 밀어내지 않는다
 prune() {
   local keep_target="${1:-}" keep
-  seed_history
+  if ! seed_history "${keep_target}"; then
+    echo "warning: could not seed ${HISTORY}; skipping release prune" >&2
+    return 0
+  fi
+  # 이력이 비어 있으면 무엇이 되돌리기 후보인지 모른다. 지우지 않는다
+  if [[ ! -s "${HISTORY}" ]]; then
+    echo "warning: ${HISTORY} is empty; skipping release prune" >&2
+    return 0
+  fi
   keep="$(recent_releases; current_release; echo "${keep_target}")"
   local jar sha
   for jar in "${RELEASES_DIR}"/*.jar; do

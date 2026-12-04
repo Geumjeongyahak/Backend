@@ -125,6 +125,29 @@ run_switch_fn "${dir}" record_release g1
 recent="$(RELEASES_KEEP=3 run_switch_fn "${dir}" recent_releases | tr '\n' ' ')"
 [[ "${recent}" == "g1 f7 g3 " ]] || fail "recent_releases should be newest-first and unique: ${recent}"
 
+# 9. 이력이 없던 VM: 방금 올린 전환 대상은 이력에 넣지 않는다 ----------------------
+dir="${WORK}/app-seed"
+mkdir -p "${dir}/releases"
+n=0
+for sha in g1 g2 g3 g4 g5 g6 new; do
+  n=$((n + 1))
+  : >"${dir}/releases/${sha}.jar"
+  touch -t "$(printf '20260101%04d' "${n}")" "${dir}/releases/${sha}.jar"
+done
+ln -s "releases/g6.jar" "${dir}/app.jar"
+RELEASES_KEEP=5 MIN_FREE_MB=0 run_switch_fn "${dir}" cleanup_disk new >/dev/null 2>&1 || fail "cleanup_disk failed"
+grep -qx new "${dir}/releases/.history" && fail "seed must not record the unswitched target"
+left="$(cd "${dir}/releases" && ls -1 *.jar | sort | tr '\n' ' ')"
+[[ "${left}" == "g2.jar g3.jar g4.jar g5.jar g6.jar new.jar " ]] \
+  || fail "first cleanup should keep 5 healthy releases + target: ${left}"
+
+# 10. 이력 파일이 비어 있으면 아무 jar 도 지우지 않는다 -------------------------------
+dir="$(new_app_dir empty-history)"
+: >"${dir}/releases/.history"
+RELEASES_KEEP=1 MIN_FREE_MB=0 run_switch_fn "${dir}" cleanup_disk r02 >/dev/null 2>&1 || fail "cleanup_disk failed"
+count="$(ls -1 "${dir}/releases"/*.jar | wc -l | tr -d ' ')"
+[[ "${count}" == "10" ]] || fail "empty history must not prune anything, ${count} left"
+
 # 6. apt 자가 복구가 기본 패키지 설치보다 앞에 있다 --------------------------------
 line_of() { grep -n -F -- "$1" "${APP_INSTALL}" | head -1 | cut -d: -f1 || true; }
 configure_line="$(line_of 'dpkg --configure -a')"
@@ -138,6 +161,9 @@ install_line="$(line_of 'install -y "${BASE_PACKAGES[@]}"')"
 # 의존 패키지가 빠져 dpkg --configure -a 가 실패해도 -f install 까지 간다
 grep -Fq 'if ! sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a' "${APP_INSTALL}" \
   || fail "first dpkg --configure -a must not abort the script"
+# -f install 이 실패하면 인덱스를 갱신하고 다시 시도한다
+grep -Fq 'if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y' "${APP_INSTALL}" \
+  || fail "apt-get -f install failure must refresh the index and retry"
 # 본문 apt-get update 를 건너뛸 수 있으므로 Caddy 설치는 스스로 인덱스를 갱신한다
 caddy_update="$(grep -n -A2 'command -v caddy' "${APP_INSTALL}" | grep -m1 'apt-get update' || true)"
 [[ -n "${caddy_update}" ]] || fail "configure_caddy must apt-get update before installing prerequisites"

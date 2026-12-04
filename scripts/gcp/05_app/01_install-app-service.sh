@@ -337,7 +337,12 @@ BASE_PACKAGES=(ca-certificates curl gnupg openjdk-21-jre-headless)
 if ! sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a; then
   echo "warning: dpkg --configure -a failed; trying apt-get -f install" >&2
 fi
-sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y
+# 인덱스가 낡아 받을 패키지가 미러에서 사라졌으면(404) 인덱스를 갱신하고 한 번 더 시도한다
+if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y; then
+  echo "warning: apt-get -f install failed; refreshing package index and retrying" >&2
+  sudo apt-get "${APT_OPTS[@]}" update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" -f install -y
+fi
 sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
 
 packages_installed() {
