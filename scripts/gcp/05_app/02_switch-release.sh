@@ -6,7 +6,11 @@
 #
 # 배치 (APP_DIR, 기본 ~/app-dev):
 #   releases/<sha>.jar   CI가 초록인 커밋의 jar. 최근 RELEASES_KEEP 개만 남긴다
+#                        (지금 릴리스와 전환 대상은 개수와 상관없이 남긴다)
 #   app.jar -> releases/<sha>.jar   systemd 가 띄우는 경로 (01_install-app-service.sh 의 JAR_PATH)
+#
+# 전환 전에 디스크를 정리한다 (#259): 오래된 jar, apt 캐시, journal, 쓰지 않는 커널.
+# 정리하고도 여유가 MIN_FREE_MB 보다 적으면 전환하지 않고 실패한다. 지금 릴리스는 그대로 돈다.
 #
 # 전환 뒤 헬스 체크가 실패하면 바로 이전 릴리스로 되돌리고 실패로 끝난다.
 # DB 마이그레이션은 되돌리지 않는다. 마이그레이션은 이전 코드가 견디는 모양(컬럼 추가 등)으로만 쓴다.
@@ -17,7 +21,10 @@ APP_DIR="${APP_DIR:-$HOME/app-dev}"
 SERVICE_NAME="${SERVICE_NAME:-gjlearn-app}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:9090/actuator/health}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-120}"
-RELEASES_KEEP="${RELEASES_KEEP:-10}"
+RELEASES_KEEP="${RELEASES_KEEP:-5}"
+MIN_FREE_MB="${MIN_FREE_MB:-1024}"
+JOURNAL_MAX_SIZE="${JOURNAL_MAX_SIZE:-200M}"
+APT_LOCK_TIMEOUT="${APT_LOCK_TIMEOUT:-120}"
 INSTALL_SCRIPT="${INSTALL_SCRIPT:-${APP_DIR}/01_install-app-service.sh}"
 
 RELEASES_DIR="${APP_DIR}/releases"
@@ -73,14 +80,45 @@ wait_healthy() {
   return 1
 }
 
+# 최신 RELEASES_KEEP 개만 남긴다. 지금 릴리스와 인자로 받은 릴리스(전환 대상)는 지우지 않는다
 prune() {
-  local keep_current
+  local keep_current keep_target="${1:-}"
   keep_current="$(current_release)"
   ls -1t "${RELEASES_DIR}"/*.jar 2>/dev/null | tail -n "+$((RELEASES_KEEP + 1))" | while read -r jar; do
-    [[ "$(basename "${jar}" .jar)" == "${keep_current}" ]] && continue
+    local sha
+    sha="$(basename "${jar}" .jar)"
+    [[ "${sha}" == "${keep_current}" || "${sha}" == "${keep_target}" ]] && continue
     rm -f "${jar}"
-    echo "pruned $(basename "${jar}")"
+    echo "pruned ${sha}"
   done
+}
+
+free_mb() {
+  df -Pm "${APP_DIR}" | awk 'NR == 2 { print $4 }'
+}
+
+# 정리 단계 하나가 실패해도(apt 잠금, 깨진 패키지) 배포를 막지 않는다. 막는 판단은 남은 공간 하나로 한다
+try_cleanup() {
+  if ! "$@"; then
+    echo "warning: cleanup step failed: $*" >&2
+  fi
+}
+
+cleanup_disk() {
+  local target="$1"
+  echo "disk before cleanup: $(free_mb)MB free"
+  prune "${target}"
+  try_cleanup sudo apt-get -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}" clean
+  try_cleanup sudo journalctl --vacuum-size="${JOURNAL_MAX_SIZE}"
+  try_cleanup sudo DEBIAN_FRONTEND=noninteractive apt-get -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}" autoremove --purge -y
+
+  local free
+  free="$(free_mb)"
+  echo "disk after cleanup: ${free}MB free"
+  if (( free < MIN_FREE_MB )); then
+    echo "not enough disk: ${free}MB free after cleanup, need ${MIN_FREE_MB}MB. not switching" >&2
+    return 1
+  fi
 }
 
 main() {
@@ -103,6 +141,8 @@ main() {
     list_releases >&2
     return 1
   fi
+
+  cleanup_disk "${target}"
 
   local previous
   previous="$(current_release)"
@@ -134,4 +174,7 @@ main() {
   return 1
 }
 
-main "$@"
+# source 했을 때는 함수만 정의한다 (scripts/gcp/tests/release-cleanup-test.sh)
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

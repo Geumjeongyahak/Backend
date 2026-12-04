@@ -17,6 +17,9 @@ done < <(find scripts -type f -name '*.sh' | sort)
 printf '\n==> observability configuration contract\n'
 scripts/gcp/tests/observability-config-test.sh
 
+printf '\n==> release cleanup and apt self-repair\n'
+scripts/gcp/tests/release-cleanup-test.sh
+
 printf '\n==> harness JSON schema parse\n'
 python3 - <<'PY'
 import json
