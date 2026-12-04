@@ -181,6 +181,15 @@ SHIM_FAIL=1 MIN_FREE_MB=0 run_switch_fn "${dir}" cleanup_disk r01 >/dev/null 2>&
 grep -q '^apt-get .* update$' "${CALLS}" || fail "cleanup must refresh apt index when -f install fails"
 [[ "$(grep -c -- '-f install -y' "${CALLS}")" == "2" ]] || fail "cleanup must retry -f install once"
 
+# 13. 이력이 없는 채로 기록하면 먼저 지금 있는 jar 로 이력을 만든다 ----------------
+dir="$(new_app_dir record-seeds)"
+run_switch_fn "${dir}" record_release r10
+lines="$(wc -l <"${dir}/releases/.history" | tr -d ' ')"
+[[ "${lines}" -ge 10 ]] || fail "record_release must seed history before appending, got ${lines} line(s)"
+RELEASES_KEEP=5 MIN_FREE_MB=0 run_switch_fn "${dir}" prune r10 >/dev/null 2>&1
+count="$(ls -1 "${dir}/releases"/*.jar | wc -l | tr -d ' ')"
+[[ "${count}" == "6" ]] || fail "prune after seeded record should keep 5 + current, got ${count}"
+
 # 6. apt 자가 복구가 기본 패키지 설치보다 앞에 있다 --------------------------------
 line_of() { grep -n -F -- "$1" "${APP_INSTALL}" | head -1 | cut -d: -f1 || true; }
 configure_line="$(line_of 'dpkg --configure -a')"

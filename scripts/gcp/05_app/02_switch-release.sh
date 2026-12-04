@@ -96,8 +96,14 @@ seed_history() {
   mv -f "${tmp}" "${HISTORY}"
 }
 
-# 기록에 실패해도(디스크 부족) 이미 건강한 전환을 실패로 만들지 않는다
+# 기록에 실패해도(디스크 부족) 이미 건강한 전환을 실패로 만들지 않는다.
+# 이력이 아직 없으면(첫 정리에서 만들지 못했으면) 먼저 지금 있는 jar 로 만든다.
+# 새 SHA 하나만 든 이력이 생기면 다음 정리가 이전 정상 jar 를 모두 지운다
 record_release() {
+  if ! seed_history; then
+    echo "warning: could not seed ${HISTORY}; not recording $1" >&2
+    return 0
+  fi
   if ! echo "$1" >>"${HISTORY}"; then
     echo "warning: could not record $1 in ${HISTORY}" >&2
   fi

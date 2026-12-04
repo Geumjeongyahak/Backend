@@ -48,3 +48,5 @@ codex 리뷰 지적 한 건이 한 행이다. **반려한 것도 적는다** —
 | 2026-12-04 | #259 | P2 | local | 이력이 없는 VM에서 첫 전환이 검증된 SHA로의 롤백이고 공간 부족으로 중단되면 그 SHA가 이력에서 빠져 이후 정리된다 | 수용(후속) | 3회차 예산 규칙: local은 원장에 적고 후속. 이력 없는 VM은 dev·prod 각 1회뿐 |
 | 2026-12-04 | #259 | P2 | blocking | 업로드 뒤 전환 전에 다른 SHA로 롤백하면 prune이 대기 중인 jar를 지운다 | 반려 | 업로드와 전환은 같은 step이고 rollback.yml이 deploy-dev/prod와 같은 concurrency 그룹(`deploy-${environment}`, cancel 안 함)이라 사이에 끼지 못한다. 전환 못 한 jar는 실패한 배포의 것이라 지우는 게 의도 |
 | 2026-12-04 | #259 | P2 | blocking | JRE가 자동 설치로 표시된 이미지에서는 새 autoremove가 openjdk를 지운다 | 수용 | autoremove 전에 `apt-mark manual openjdk-21-jre-headless`. dev VM은 수동 표시라 해당 없었음 |
+| 2026-12-04 | #259 | P2 | local | 이력이 없는 VM에서 첫 seed가 실패한 뒤 배포가 성공하면 record_release가 새 SHA만 든 이력을 만들어 다음 정리가 이전 정상 jar를 모두 지운다 | 수용 | record_release 전에 seed_history, 실패하면 기록 안 함. 같은 자리 3회째라 사람에게 설계 판단을 받음(A: 유지 + 한 줄) |
+| 2026-12-04 | #259 | P2 | speculative | 별도 /boot가 가득 차 커널 의존성이 깨지면 루트 정리로는 복구되지 않는다 | 반려 | 이번 변경이 만든 조건이 아님. dev VM /boot 881MB 중 21% 사용, 이번 장애는 루트 디스크 |
