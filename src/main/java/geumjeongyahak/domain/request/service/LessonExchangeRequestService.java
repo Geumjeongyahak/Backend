@@ -5,6 +5,7 @@ import geumjeongyahak.domain.base.dto.response.PaginationResponse;
 import geumjeongyahak.domain.daily_schedule.entity.DailySchedule;
 import geumjeongyahak.domain.daily_schedule.service.DailyScheduleProxyService;
 import geumjeongyahak.domain.notification.enums.PushRequestType;
+import geumjeongyahak.domain.notification.event.RequestCreatedPushEvent;
 import geumjeongyahak.domain.notification.event.RequestReviewedPushEvent;
 import geumjeongyahak.domain.request.entity.LessonExchangeRequest;
 import geumjeongyahak.domain.request.enums.LessonExchangeRequestStatus;
@@ -85,6 +86,7 @@ public class LessonExchangeRequestService {
             expiresAt
         );
         LessonExchangeRequest saved = lessonExchangeRequestRepository.save(exchangeRequest);
+        eventPublisher.publish(RequestCreatedPushEvent.lessonExchange(saved.getId()));
 
         log.debug("수업 교환 요청 생성 완료 (id={})", saved.getId());
         return LessonExchangeRequestDetailResponse.from(saved);

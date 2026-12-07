@@ -2,6 +2,7 @@ package geumjeongyahak.e2e.notification;
 
 import geumjeongyahak.domain.notification.entity.PushSubscription;
 import geumjeongyahak.domain.notification.enums.PushRequestType;
+import geumjeongyahak.domain.notification.event.RequestCreatedPushEvent;
 import geumjeongyahak.domain.notification.event.RequestReviewedPushEvent;
 import geumjeongyahak.domain.notification.service.PushNotificationService;
 import geumjeongyahak.domain.notification.service.PushSubscriptionService;
@@ -74,6 +75,25 @@ class PushNotificationServiceE2ETest extends BaseNotificationTest {
         assertThat(subscription.isActive()).isFalse();
         assertThat(subscription.getUnsubscribedAt()).isNotNull();
         assertThat(subscription.getFailureCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("신청 등록 알림은 대상 사용자의 활성 구독에만 발송된다")
+    void sendRequestCreatedPush_sendsOnlyToActiveRecipientSubscriptions() {
+        User admin = userTestHelper.getUser(TEST_NOTIFICATION_ADMIN);
+        User volunteer = userTestHelper.getUser(TEST_NOTIFICATION_USER);
+        pushSubscriptionServiceSubscribe(admin.getId(), "created-active");
+        pushSubscriptionServiceSubscribe(admin.getId(), "created-inactive");
+        pushSubscriptionServiceSubscribe(volunteer.getId(), "created-non-recipient");
+        PushSubscription inactive = pushSubscriptionRepository.findByToken("created-inactive").orElseThrow();
+        inactive.unsubscribe();
+        pushSubscriptionRepository.saveAndFlush(inactive);
+
+        pushNotificationService.sendRequestCreatedPush(RequestCreatedPushEvent.absence(42L));
+
+        assertThat(controlledPushNotificationSender.sentPushes())
+            .extracting(TestNotificationConfig.SentPush::token)
+            .containsExactly("created-active");
     }
 
     private void pushSubscriptionServiceSubscribe(Long userId, String token) {

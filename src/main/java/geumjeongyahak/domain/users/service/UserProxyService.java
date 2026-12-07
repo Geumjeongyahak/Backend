@@ -6,7 +6,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import geumjeongyahak.domain.auth.enums.RoleType;
+import geumjeongyahak.domain.base.model.PermissionCode;
 import geumjeongyahak.domain.classroom.entity.Classroom;
+import geumjeongyahak.domain.department.enums.DepartmentRoleType;
 import geumjeongyahak.domain.users.entity.User;
 import geumjeongyahak.domain.users.exception.DepartmentManagerConflictException;
 import geumjeongyahak.domain.users.exception.UserNotFoundException;
@@ -27,6 +29,18 @@ public class UserProxyService {
     );
 
     private final UserRepository userRepository;
+
+    @Transactional(readOnly = true)
+    public List<Long> findActiveRecipientIds(PermissionCode permissionCode) {
+        return userRepository.findActiveRecipientIds(
+            RoleType.ADMIN,
+            permissionCode.value(),
+            DepartmentRoleType.MEMBER,
+            DepartmentRoleType.MEMBER.userRoles(),
+            DepartmentRoleType.MANAGER,
+            DepartmentRoleType.MANAGER.userRoles()
+        );
+    }
 
     @Transactional(readOnly = true)
     public boolean existsById(Long userId) {
