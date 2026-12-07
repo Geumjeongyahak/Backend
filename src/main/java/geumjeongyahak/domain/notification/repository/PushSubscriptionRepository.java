@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,6 +18,8 @@ public interface PushSubscriptionRepository extends JpaRepository<PushSubscripti
     Optional<PushSubscription> findByIdAndUserId(Long id, Long userId);
 
     List<PushSubscription> findAllByUserIdAndActiveTrue(Long userId);
+
+    List<PushSubscription> findAllByUserIdInAndActiveTrue(Collection<Long> userIds);
 
     @Modifying
     @Query("""
