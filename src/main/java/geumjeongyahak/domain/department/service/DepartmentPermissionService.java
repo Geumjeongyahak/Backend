@@ -13,7 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 
@@ -76,14 +76,12 @@ public class DepartmentPermissionService {
     }
 
     public List<DepartmentRoleType> resolveDepartmentRoleTypes(RoleType roleType) {
-        List<DepartmentRoleType> roleTypes = new ArrayList<>();
-        if (roleType == RoleType.VOLUNTEER || roleType == RoleType.MANAGER) {
-            roleTypes.add(DepartmentRoleType.MEMBER);
+        if (roleType == null) {
+            return List.of();
         }
-        if (roleType == RoleType.MANAGER) {
-            roleTypes.add(DepartmentRoleType.MANAGER);
-        }
-        return roleTypes;
+        return Arrays.stream(DepartmentRoleType.values())
+            .filter(departmentRole -> departmentRole.userRoles().contains(roleType))
+            .toList();
     }
 
     private PermissionResponse toResponse(DepartmentPermission permission) {
