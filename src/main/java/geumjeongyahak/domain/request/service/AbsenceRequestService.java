@@ -15,6 +15,7 @@ import geumjeongyahak.domain.base.dto.response.PaginationResponse;
 import geumjeongyahak.domain.daily_schedule.entity.DailySchedule;
 import geumjeongyahak.domain.daily_schedule.service.DailyScheduleProxyService;
 import geumjeongyahak.domain.notification.enums.PushRequestType;
+import geumjeongyahak.domain.notification.event.RequestCreatedPushEvent;
 import geumjeongyahak.domain.notification.event.RequestReviewedPushEvent;
 import geumjeongyahak.domain.request.entity.AbsenceRequest;
 import geumjeongyahak.domain.request.enums.RequestStatus;
@@ -74,6 +75,7 @@ public class AbsenceRequestService {
             lessonStartAt
         );
         AbsenceRequest saved = absenceRequestRepository.save(absenceRequest);
+        eventPublisher.publish(RequestCreatedPushEvent.absence(saved.getId()));
 
         log.debug("결석 요청 생성 완료 (id={})", saved.getId());
         return AbsenceRequestResponse.from(saved);
