@@ -25,3 +25,23 @@ jobs:
 
       - name: Run tests
         run: ./gradlew test
+
+  browser-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+      - name: Verify Flyway, login and role-based access in an isolated stack
+        run: bash scripts/browser-e2e.sh up
+      - name: Destroy test database
+        if: always()
+        run: bash scripts/browser-e2e.sh down

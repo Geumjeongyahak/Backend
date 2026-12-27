@@ -1,0 +1,39 @@
+spring:
+  autoconfigure:
+    exclude:
+      - com.google.cloud.spring.autoconfigure.storage.GcpStorageAutoConfiguration
+      - com.google.cloud.spring.autoconfigure.core.GcpContextAutoConfiguration
+      - com.google.cloud.spring.autoconfigure.firestore.GcpFirestoreAutoConfiguration
+  cloud:
+    gcp:
+      project-id: browser
+      credentials:
+        encoded-key: ""
+      storage:
+        bucket: browser
+  datasource:
+    url: jdbc:postgresql://db:5432/browser
+    username: browser
+    password: disposable
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  mail:
+    host: 127.0.0.1
+    port: 2525
+app:
+  cors:
+    allowed-origins: http://localhost:3000,http://127.0.0.1:3000,http://localhost:4173,http://127.0.0.1:4173
+  mail:
+    enabled: false
+    frontend-base-url: http://127.0.0.1:3000
+  firebase:
+    enabled: false
+  oauth2:
+    google:
+      client-id: disabled
+      client-secret: disabled
+      redirect-uri: http://127.0.0.1:3000
+      frontend-redirect-uri: http://127.0.0.1:3000
