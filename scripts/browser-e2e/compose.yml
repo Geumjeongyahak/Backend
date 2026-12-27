@@ -13,16 +13,16 @@ services:
       timeout: 3s
       retries: 30
   api:
-    image: eclipse-temurin:21-jre
+    image: eclipse-temurin:21-jdk
     depends_on:
       db:
         condition: service_healthy
     networks: [isolated]
-    working_dir: /srv
+    working_dir: /tmp
     volumes:
       - ../../build/browser-e2e:/srv:ro
       - ./application-browser.yml:/config/application-browser.yml:ro
-    command: ["java", "-Xmx768m", "-cp", "/config:app:test:lib/*", "browser.BrowserServer"]
+    command: ["java", "-Xmx768m", "-cp", "/config:/srv/app:/srv/test:/srv/lib/*", "browser.BrowserServer"]
   gateway:
     image: nginx:alpine
     depends_on: [api]

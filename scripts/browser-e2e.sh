@@ -19,6 +19,10 @@ fi
 trap '"${compose[@]}" logs --tail=100 api db; "${compose[@]}" down -v' EXIT
 "${compose[@]}" up -d
 for attempt in {1..120}; do
+    if [[ -z "$("${compose[@]}" ps --status running -q api)" ]]; then
+        echo 'Browser server exited during startup.' >&2
+        exit 1
+    fi
     if "$python" scripts/browser-e2e/smoke.py; then
         trap - EXIT
         exit 0
