@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    networks: [isolated]
+    tmpfs: [/var/lib/postgresql/data]
+    environment:
+      POSTGRES_DB: browser
+      POSTGRES_USER: browser
+      POSTGRES_PASSWORD: disposable
+    healthcheck:
+      test: [CMD, pg_isready, -U, browser, -d, browser, -h, 127.0.0.1]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  api:
+    image: eclipse-temurin:21-jdk
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [isolated]
+    working_dir: /tmp
+    volumes:
+      - ../../build/browser-e2e:/srv:ro
+      - ./application-browser.yml:/config/application-browser.yml:ro
+    command: ["java", "-Xmx768m", "-cp", "/config:/srv/app:/srv/test:/srv/lib/*", "browser.BrowserServer"]
+  gateway:
+    image: nginx:alpine
+    depends_on: [api]
+    networks: [isolated, ingress]
+    ports: ["127.0.0.1:18080:8080"]
+    volumes:
+      - ./gateway.conf:/etc/nginx/conf.d/default.conf:ro
+networks:
+  isolated:
+    internal: true
+  ingress: {}

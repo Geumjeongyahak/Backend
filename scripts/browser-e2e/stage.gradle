@@ -1,0 +1,11 @@
+allprojects {
+    plugins.withId('java') {
+        tasks.register('stageBrowserE2e', Sync) {
+            dependsOn testClasses
+            into layout.buildDirectory.dir('browser-e2e')
+            from(sourceSets.main.output) { into 'app' }
+            from(sourceSets.test.output.classesDirs) { into 'test' }
+            from(configurations.testRuntimeClasspath) { into 'lib' }
+        }
+    }
+}
